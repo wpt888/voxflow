@@ -30,7 +30,7 @@ enum {
     STOP_TIMEOUT_MS = 1000,
     CLIPBOARD_TIMEOUT_MS = 3000,
     HYPRCTL_TIMEOUT_MS = 500,
-    WINDOW_ID_BYTES = 24,
+    WINDOW_ID_BYTES = 128,
     LATE_PRESS_MS = 250,
     SESSION_NAME_BYTES = 32,
 };
@@ -673,36 +673,45 @@ static bool run_hyprctl(struct job *job, const char *command, const char *argume
     return true;
 }
 
+/* Encode the compositor's opaque ID before embedding it in a Lua string. */
+#define LUA_ACTIVE_WINDOW_ID \
+    "local w = hl.get_active_window(); " \
+    "local id = w and (w.stable_id or w.address); " \
+    "local token = id and (tostring(id):gsub('.', function(c) " \
+    "return string.format('%02x', c:byte()) end)); "
+
 static void remember_window(struct job *job, char target[WINDOW_ID_BYTES])
 {
-    const char *query = "local w = hl.get_active_window(); "
-                        "return w and tostring(w.stable_id or w.address) or 'none'";
+    const char *query = LUA_ACTIVE_WINDOW_ID "return token or 'none'";
     if (!run_hyprctl(job, "repl", query, target, WINDOW_ID_BYTES)) {
+        syslog(LOG_INFO, "Could not query the active window at recording release.");
         target[0] = '\0';
         return;
     }
 
-    /* The only value interpolated into Lua is a decimal ID or a hex address. */
-    bool address = !strncmp(target, "0x", 2);
-    const char *digits = target + (address ? 2 : 0);
-    const char *allowed = address ? "0123456789abcdefABCDEF" : "0123456789";
-    if (!*digits || digits[strspn(digits, allowed)] != '\0')
+    if (!*target || target[strspn(target, "0123456789abcdef")] != '\0') {
+        syslog(LOG_INFO, "%s", !strcmp(target, "none")
+               ? "No active window at recording release."
+               : "Hyprland returned an invalid active window ID.");
         target[0] = '\0';
+    }
 }
 
 static void paste_in_window(struct job *job, const char *target)
 {
     char reply[64];
-    if (!*target || !run_hyprctl(job, "locked", NULL, reply, sizeof reply) ||
+    if (!*target)
+        return;
+    if (!run_hyprctl(job, "locked", NULL, reply, sizeof reply) ||
         strcmp(reply, "false")) {
-        syslog(LOG_INFO, "Automatic paste skipped; the transcript is on the clipboard.");
+        syslog(LOG_INFO, "Automatic paste skipped; could not confirm the session is unlocked.");
         return;
     }
 
     char script[2048];
     int written = snprintf(script, sizeof script,
-        "local w = hl.get_active_window(); "
-        "if not w or tostring(w.stable_id or w.address) ~= '%s' or w.accepts_input == false "
+        "%s"
+        "if not token or token ~= '%s' or w.accepts_input == false "
         "then return 'focus-changed' end; "
         "local terminals = { alacritty=true, kitty=true, foot=true, wezterm=true, "
         "['org.wezfurlong.wezterm']=true, ghostty=true, ['com.mitchellh.ghostty']=true, "
@@ -714,7 +723,7 @@ static void paste_in_window(struct job *job, const char *target)
         "local mods = terminal and 'CTRL SHIFT' or 'CTRL'; "
         "local down = hl.dispatch(hl.dsp.send_key_state({mods=mods, key='V', state='down'})); "
         "local up = hl.dispatch(hl.dsp.send_key_state({mods=mods, key='V', state='up'})); "
-        "return down and down.ok and up and up.ok and 'dispatched' or 'unavailable'", target);
+        "return down and down.ok and up and up.ok and 'dispatched' or 'unavailable'", LUA_ACTIVE_WINDOW_ID, target);
     if (written < 0 || (size_t)written >= sizeof script ||
         !run_hyprctl(job, "repl", script, reply, sizeof reply)) {
         syslog(LOG_INFO, "Automatic paste was unavailable; the transcript is on the clipboard.");

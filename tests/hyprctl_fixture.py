@@ -21,7 +21,7 @@ if paste:
 prelude = """
 local function window()
     return {
-        stable_id = tonumber(os.getenv("VX_WINDOW_ID")),
+        stable_id = os.getenv("VX_WINDOW_ID"),
         class = os.getenv("VX_WINDOW_CLASS"),
         accepts_input = true,
         tags = {}
@@ -45,7 +45,8 @@ hl = {
 """
 
 env = os.environ | {
-    "VX_WINDOW_ID": os.getenv("VX_PASTE_WINDOW_ID", "42") if paste else "42",
+    "VX_WINDOW_ID": os.getenv("VX_PASTE_WINDOW_ID", os.getenv("VX_WINDOW_ID", "42"))
+    if paste else os.getenv("VX_WINDOW_ID", "42"),
 }
 script = prelude + "\nprint((function()\n" + arguments[0] + "\nend)())\n"
 result = subprocess.run(["lua", "-"], input=script, text=True, check=False, env=env)

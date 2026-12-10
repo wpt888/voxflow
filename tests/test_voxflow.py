@@ -411,7 +411,7 @@ class VoxFlowTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("lua"), "Lua is needed to run the Hyprland expression")
     def test_automatic_paste_uses_the_focused_editors_shortcut(self):
-        worker = self.start(VX_TEST_PASTE="1", VX_WINDOW_CLASS="editor")
+        worker = self.start(VX_TEST_PASTE="1", VX_WINDOW_CLASS="editor", VX_WINDOW_ID="-42")
         self.release_after_audio()
         self.finish(worker)
         self.assertEqual(
